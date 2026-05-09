@@ -15,11 +15,16 @@ mobile library UI, and sends selected cartridges to the native TIC-80 launcher.
 - `native/`: CMake and Objective-C wrapper that builds TIC-80's SDL runtime as
   a standalone iOS app target.
 - `_tic80_src`: TIC-80 source checkout from `https://github.com/cannin/TIC-80`,
-  patched for iOS integration.
+  patched for iOS integration. The current checkout is TIC-80 `1.2.0-dev`
+  from commit `8b22714d`.
 - `src/services/TicLibraryManager.js`: `.tic` import, metadata, favorites, and
   Files app storage handling.
 - `src/services/TicNative.js`: Capacitor plugin wrapper for launching a selected
   cartridge in native TIC-80.
+
+This directory replaces the older `tic80_ios` wrapper. Keep new iOS work under
+`tic80-ios`: Capacitor app files at the project root, Xcode shell under
+`ios/App`, and the standalone native TIC-80 runtime under `native`.
 
 ## GUI Project
 
@@ -106,9 +111,3 @@ https://github.com/jevonlipsey/pico-ios
 Tios80 keeps the Vue/Capacitor mobile shell approach and visual direction while
 replacing the PICO-8 web runtime path with TIC-80 cartridge import and native
 TIC-80 iOS build integration.
-
-## Project Layout
-
-This directory replaces the older `tic80_ios` wrapper. Keep new iOS work under
-`tic80-ios`: Capacitor app files at the project root, Xcode shell under
-`ios/App`, and the standalone native TIC-80 runtime under `native`.
