@@ -1,0 +1,416 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 85f8752..7af2d3e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -192,3 +192,7 @@ include(cmake/n3ds.cmake)
+ include(cmake/nswitch.cmake)
+ 
+ include(cmake/install.cmake)
++
++if(TIC80_EXTRA_CMAKE)
++    include("${TIC80_EXTRA_CMAKE}")
++endif()
+diff --git a/cmake/naett.cmake b/cmake/naett.cmake
+index d100af0..fa76bcc 100644
+--- a/cmake/naett.cmake
++++ b/cmake/naett.cmake
+@@ -2,7 +2,7 @@
+ # naett
+ ################################
+ 
+-if(RPI OR NINTENDO_3DS OR NINTENDO_SWITCH OR EMSCRIPTEN OR BAREMETALPI)
++if(RPI OR NINTENDO_3DS OR NINTENDO_SWITCH OR EMSCRIPTEN OR BAREMETALPI OR IOS)
+     set(USE_NAETT FALSE)
+ else()
+     set(USE_NAETT TRUE)
+diff --git a/include/tic80_config.h b/include/tic80_config.h
+index 2e1cc27..e1777d8 100644
+--- a/include/tic80_config.h
++++ b/include/tic80_config.h
+@@ -26,11 +26,14 @@
+ // TODO: this disables macos config
+ #   include "AvailabilityMacros.h"
+ #   include "TargetConditionals.h"
+-// #    ifndef TARGET_OS_IPHONE
++#   if TARGET_OS_IPHONE
++#       undef __TIC_IOS__
++#       define __TIC_IOS__ 1
++#   else
+ #       undef __TIC_MACOSX__
+ #       define __TIC_MACOSX__ 1
+ #       define TIC_MODULE_EXT ".dylib"
+-// #    endif /* TARGET_OS_IPHONE */
++#   endif /* TARGET_OS_IPHONE */
+ #endif /* defined(__APPLE__) */
+ 
+ #if !defined(__LIBRETRO__)
+diff --git a/src/studio/screens/console.c b/src/studio/screens/console.c
+index 7c5a167..f97a095 100644
+--- a/src/studio/screens/console.c
++++ b/src/studio/screens/console.c
+@@ -41,7 +41,7 @@
+ #include <ctype.h>
+ #include <string.h>
+ 
+-#if !defined(__TIC_MACOSX__)
++#if !defined(__TIC_MACOSX__) && !defined(__TIC_IOS__)
+ #include <malloc.h>
+ #endif
+ 
+diff --git a/src/system/sdl/main.c b/src/system/sdl/main.c
+index 3eeba20..dc62431 100644
+--- a/src/system/sdl/main.c
++++ b/src/system/sdl/main.c
+@@ -48,7 +48,14 @@ extern void gotoMenu(Studio* studio);
+ #include <emscripten.h>
+ #endif
+ 
+-#if defined(__APPLE__)
++#if defined(__TIC_IOS__)
++const char* tic80_ios_documents_path(void);
++void tic80_ios_prepare_audio_session(void);
++const char* tic80_ios_take_pending_cart_path(void);
++void tic80_ios_safe_area_insets(int* top, int* left, int* bottom, int* right);
++#endif
++
++#if defined(__APPLE__) && !defined(__TIC_IOS__)
+ # if MAC_OS_X_VERSION_MIN_REQUIRED < 1060
+ #    error SDL for Mac OS X only supports deploying on 10.6 and above.
+ # endif /* MAC_OS_X_VERSION_MIN_REQUIRED < 1060 */
+@@ -389,6 +396,63 @@ static void updateTextureBytes(Texture texture, const void* data, s32 width, s32
+     }
+ }
+ 
++static void getWindowContentRect(SDL_Rect* rect)
++{
++    SDL_GetWindowSize(platform.window, &rect->w, &rect->h);
++    rect->x = 0;
++    rect->y = 0;
++
++#if defined(__TIC_IOS__)
++    {
++        int top = 0;
++        int left = 0;
++        int bottom = 0;
++        int right = 0;
++        tic80_ios_safe_area_insets(&top, &left, &bottom, &right);
++
++        if(left < 0) left = 0;
++        if(top < 0) top = 0;
++        if(right < 0) right = 0;
++        if(bottom < 0) bottom = 0;
++
++        if(left + right < rect->w)
++        {
++            rect->x = left;
++            rect->w -= left + right;
++        }
++
++        if(top + bottom < rect->h)
++        {
++            rect->y = top;
++            rect->h -= top + bottom;
++        }
++    }
++#endif
++}
++
++#if defined(__TIC_IOS__)
++static s32 getIOSLandscapeGamepadTileSize(const SDL_Rect* rect)
++{
++    return MIN(rect->h / 4, rect->w / 14);
++}
++
++static void insetIOSLandscapeGameBounds(SDL_Rect* rect)
++{
++    if(rect->w <= rect->h)
++        return;
++
++    s32 tileSize = getIOSLandscapeGamepadTileSize(rect);
++    s32 margin = tileSize / 4;
++    s32 inset = tileSize * 3 + margin;
++
++    if(inset * 2 + TIC80_FULLWIDTH <= rect->w)
++    {
++        rect->x += inset;
++        rect->w -= inset * 2;
++    }
++}
++#endif
++
+ #if defined(TOUCH_INPUT_SUPPORT)
+ 
+ static void drawKeyboardLabels(tic_mem* tic, s32 shift)
+@@ -466,28 +530,71 @@ static void updateGamepadParts()
+     SDL_Rect rect;
+ 
+     const s32 JoySize = 3;
+-    SDL_GetWindowSize(platform.window, &rect.w, &rect.h);
++    getWindowContentRect(&rect);
+ 
+     if(rect.w < rect.h)
+     {
+         tileSize = rect.w / 2 / JoySize;
+-        offset = (rect.h * 2 - JoySize * tileSize) / 3;
++        offset = rect.y + (rect.h * 2 - JoySize * tileSize) / 3;
++
++        platform.gamepad.touch.button.axis = (SDL_Point){rect.x, offset};
++        platform.gamepad.touch.button.a = (SDL_Point){rect.x + rect.w - 2*tileSize, 2*tileSize + offset};
++        platform.gamepad.touch.button.b = (SDL_Point){rect.x + rect.w - 1*tileSize, 1*tileSize + offset};
++        platform.gamepad.touch.button.x = (SDL_Point){rect.x + rect.w - 3*tileSize, 1*tileSize + offset};
++        platform.gamepad.touch.button.y = (SDL_Point){rect.x + rect.w - 2*tileSize, 0*tileSize + offset};
+     }
+     else
+     {
++#if defined(__TIC_IOS__)
++        tileSize = getIOSLandscapeGamepadTileSize(&rect);
++        s32 margin = tileSize / 4;
++        s32 right = rect.x + rect.w - margin - 3 * tileSize;
++
++        offset = rect.y + (rect.h - JoySize * tileSize) / 2;
++
++        platform.gamepad.touch.button.axis = (SDL_Point){rect.x + margin, offset};
++        platform.gamepad.touch.button.a = (SDL_Point){right + tileSize, 2*tileSize + offset};
++        platform.gamepad.touch.button.b = (SDL_Point){right + 2*tileSize, tileSize + offset};
++        platform.gamepad.touch.button.x = (SDL_Point){right, tileSize + offset};
++        platform.gamepad.touch.button.y = (SDL_Point){right + tileSize, offset};
++#else
+         tileSize = rect.w / 5 / JoySize;
+-        offset = (rect.h - JoySize * tileSize) / 2;
++        offset = rect.y + (rect.h - JoySize * tileSize) / 2;
++
++        platform.gamepad.touch.button.axis = (SDL_Point){rect.x, offset};
++        platform.gamepad.touch.button.a = (SDL_Point){rect.x + rect.w - 2*tileSize, 2*tileSize + offset};
++        platform.gamepad.touch.button.b = (SDL_Point){rect.x + rect.w - 1*tileSize, 1*tileSize + offset};
++        platform.gamepad.touch.button.x = (SDL_Point){rect.x + rect.w - 3*tileSize, 1*tileSize + offset};
++        platform.gamepad.touch.button.y = (SDL_Point){rect.x + rect.w - 2*tileSize, 0*tileSize + offset};
++#endif
+     }
+ 
+     platform.gamepad.touch.button.size = tileSize;
+-    platform.gamepad.touch.button.axis = (SDL_Point){0, offset};
+-    platform.gamepad.touch.button.a = (SDL_Point){rect.w - 2*tileSize, 2*tileSize + offset};
+-    platform.gamepad.touch.button.b = (SDL_Point){rect.w - 1*tileSize, 1*tileSize + offset};
+-    platform.gamepad.touch.button.x = (SDL_Point){rect.w - 3*tileSize, 1*tileSize + offset};
+-    platform.gamepad.touch.button.y = (SDL_Point){rect.w - 2*tileSize, 0*tileSize + offset};
+-
+     platform.keyboard.touch.button.size = rect.w < rect.h ? tileSize : 0;
+-    platform.keyboard.touch.button.pos = (SDL_Point){rect.w/2 - tileSize, rect.h - 2*tileSize};
++    platform.keyboard.touch.button.pos = (SDL_Point){rect.x + rect.w/2 - tileSize, rect.y + rect.h - 2*tileSize};
++}
++#endif
++
++#if defined(__TIC_IOS__)
++static void syncIOSRendererLogicalSize()
++{
++#if defined(CRT_SHADER_SUPPORT)
++    if(!studio_config(platform.studio)->soft)
++        return;
++#endif
++
++    if(platform.window && platform.screen.renderer.sdl)
++    {
++        s32 width = 0;
++        s32 height = 0;
++        SDL_GetWindowSize(platform.window, &width, &height);
++
++        if(width > 0 && height > 0)
++        {
++            SDL_RenderSetIntegerScale(platform.screen.renderer.sdl, SDL_FALSE);
++            SDL_RenderSetLogicalSize(platform.screen.renderer.sdl, width, height);
++        }
++    }
+ }
+ #endif
+ 
+@@ -588,6 +695,10 @@ static void initGPU()
+             SDL_TEXTUREACCESS_STREAMING, TIC80_FULLWIDTH, TIC80_FULLHEIGHT);
+     }
+ 
++#if defined(__TIC_IOS__)
++    syncIOSRendererLogicalSize();
++#endif
++
+ #if defined(TOUCH_INPUT_SUPPORT)
+     initTouchGamepad();
+     initTouchKeyboard();
+@@ -632,10 +743,20 @@ static void destroyGPU()
+ 
+ static void calcTextureRect(SDL_Rect* rect)
+ {
++#if defined(__TIC_IOS__)
++    bool integerScale = false;
++#else
+     bool integerScale = studio_config(platform.studio)->options.integerScale;
++#endif
+ 
++    SDL_Rect bounds;
+     s32 sw, sh, w, h;
+-    SDL_GetWindowSize(platform.window, &sw, &sh);
++    getWindowContentRect(&bounds);
++#if defined(__TIC_IOS__)
++    insetIOSLandscapeGameBounds(&bounds);
++#endif
++    sw = bounds.w;
++    sh = bounds.h;
+ 
+     enum{Width = TIC80_FULLWIDTH, Height = TIC80_FULLHEIGHT};
+ 
+@@ -652,12 +773,12 @@ static void calcTextureRect(SDL_Rect* rect)
+ 
+     *rect = (SDL_Rect)
+     {
+-        (sw - w) / 2,
++        bounds.x + (sw - w) / 2,
+ #if defined (TOUCH_INPUT_SUPPORT)
+         // snap the screen up to get a place for the software keyboard
+-        sw > sh ? (sh - h) / 2 : 0,
++        bounds.y + (sw > sh ? (sh - h) / 2 : 0),
+ #else
+-        (sh - h) / 2,
++        bounds.y + (sh - h) / 2,
+ #endif
+         w, h
+     };
+@@ -758,6 +879,20 @@ static void processKeyboard()
+ 
+ static bool checkTouch(const SDL_Rect* rect, s32* x, s32* y)
+ {
++    {
++        SDL_Point point;
++
++        if(SDL_GetMouseState(&point.x, &point.y) & SDL_BUTTON_LMASK)
++        {
++            if(SDL_PointInRect(&point, rect))
++            {
++                *x = point.x;
++                *y = point.y;
++                return true;
++            }
++        }
++    }
++
+     s32 devices = SDL_GetNumTouchDevices();
+     s32 width = 0, height = 0;
+     SDL_GetWindowSize(platform.window, &width, &height);
+@@ -1038,6 +1173,10 @@ static void processGamepad()
+ static void processTouchInput()
+ {
+     s32 devices = SDL_GetNumTouchDevices();
++    SDL_Point point;
++
++    if(SDL_GetMouseState(&point.x, &point.y) & SDL_BUTTON_LMASK)
++        platform.gamepad.touch.counter = TOUCH_TIMEOUT;
+ 
+     for (s32 i = 0; i < devices; i++)
+         if(SDL_GetNumTouchFingers(SDL_GetTouchDevice(i)) > 0)
+@@ -1216,6 +1355,10 @@ static void pollEvents()
+                     }
+ #endif
+ 
++#if defined(__TIC_IOS__)
++                    syncIOSRendererLogicalSize();
++#endif
++
+ #if defined(TOUCH_INPUT_SUPPORT)
+                     updateGamepadParts();
+ #endif
+@@ -1406,6 +1549,10 @@ static const char* getAppFolder()
+         strcat(appFolder, AppFolder);
+         mkdir(appFolder, 0777);
+ 
++#elif defined(__TIC_IOS__)
++
++        strcpy(appFolder, tic80_ios_documents_path());
++
+ #elif defined(__SWITCH__)
+ 
+         strcpy(appFolder, "/switch/tic80");
+@@ -1788,6 +1935,9 @@ static void gpuTick()
+         studio_tick(platform.studio, platform.input);
+     }
+ 
++#if defined(__TIC_IOS__)
++    syncIOSRendererLogicalSize();
++#endif
+     renderClear(platform.screen.renderer);
+     updateTextureBytes(platform.screen.texture, tic->product.screen, TIC80_FULLWIDTH, TIC80_FULLHEIGHT);
+ 
+@@ -1936,6 +2086,15 @@ static s32 start(s32 argc, char **argv, const char* folder)
+     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+ #endif
+ 
++#if defined(__TIC_IOS__)
++    tic80_ios_prepare_audio_session();
++    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "metal");
++    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait");
++    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
++    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
++    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "1");
++#endif
++
+ #ifdef __SWITCH__
+     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+ #endif
+@@ -1961,6 +2120,15 @@ static s32 start(s32 argc, char **argv, const char* folder)
+ 
+     platform.studio = studio_create(argc, argv, TIC80_SAMPLERATE, SCREEN_FORMAT, folder, determineMaximumScale(), detect_keyboard_layout());
+ 
++#if defined(__TIC_IOS__)
++    {
++        const char* pendingCart = tic80_ios_take_pending_cart_path();
++
++        if(pendingCart)
++            studio_load(platform.studio, pendingCart);
++    }
++#endif
++
+     SCOPE(studio_delete(platform.studio))
+     {
+         if (studio_config(platform.studio)->cli)
+@@ -1973,8 +2141,8 @@ static s32 start(s32 argc, char **argv, const char* folder)
+             initSound();
+ 
+             {
+-                const s32 Width = TIC80_FULLWIDTH * studio_config(platform.studio)->uiScale;
+-                const s32 Height = TIC80_FULLHEIGHT * studio_config(platform.studio)->uiScale;
++                s32 Width = TIC80_FULLWIDTH * studio_config(platform.studio)->uiScale;
++                s32 Height = TIC80_FULLHEIGHT * studio_config(platform.studio)->uiScale;
+ 
+                 s32 flags = SDL_WINDOW_SHOWN
+ #if !defined(__EMSCRIPTEN__) && !defined(__MACOSX__)
+@@ -1982,6 +2150,21 @@ static s32 start(s32 argc, char **argv, const char* folder)
+ #endif
+                         | SDL_WINDOW_RESIZABLE;
+ 
++#if defined(__TIC_IOS__)
++                {
++                    SDL_DisplayMode mode;
++
++                    flags |= SDL_WINDOW_FULLSCREEN;
++                    flags &= ~SDL_WINDOW_RESIZABLE;
++
++                    if(SDL_GetCurrentDisplayMode(0, &mode) == 0 && mode.w > 0 && mode.h > 0)
++                    {
++                        Width = mode.w;
++                        Height = mode.h;
++                    }
++                }
++#endif
++
+ #if defined(CRT_SHADER_SUPPORT)
+ 
+                 if(!studio_config(platform.studio)->soft)
+@@ -1990,6 +2173,12 @@ static s32 start(s32 argc, char **argv, const char* folder)
+ 
+                 platform.window = SDL_CreateWindow(TIC_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, Width, Height, flags);
+ 
++#if defined(__TIC_IOS__)
++                if(platform.window)
++                    SDL_SetWindowFullscreen(platform.window, SDL_WINDOW_FULLSCREEN);
++                platform.mouse.focus = true;
++#endif
++
+                 setWindowIcon();
+                 initGPU();
+ 

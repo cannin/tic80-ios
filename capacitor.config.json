@@ -1,0 +1,36 @@
+{
+  "appId": "com.example.tios80",
+  "appName": "Tios80",
+  "webDir": "dist",
+  "ios": {
+    "includePlugins": [
+      "@boengli/capacitor-fullscreen",
+      "@capacitor/action-sheet",
+      "@capacitor/app",
+      "@capacitor/browser",
+      "@capacitor/dialog",
+      "@capacitor/filesystem",
+      "@capacitor/haptics",
+      "@capacitor/share",
+      "@capawesome/capacitor-file-picker"
+    ]
+  },
+  "server": {
+    "allowNavigation": [
+      "github.com",
+      "www.github.com"
+    ]
+  },
+  "plugins": {
+    "CapacitorCookies": {
+      "enabled": true
+    },
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "Console": {
+      "visibility": "visible"
+    }
+  },
+  "loggingBehavior": "debug"
+}
